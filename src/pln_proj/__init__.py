@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from pln_proj.assistant import AssistantService
 from pln_proj.config import AppConfig
+from pln_proj.holidays import HolidayService
 from pln_proj.nlu import SemanticIntentClassifier, SentenceTransformerBackend
 from pln_proj.storage import ChatHistoryRepository, Database, NoteRepository
 from pln_proj.stt import (
@@ -18,6 +19,7 @@ from pln_proj.stt import (
 )
 from pln_proj.tts import SpeechService
 from pln_proj.ui import TerminalUI
+from pln_proj.weather import WeatherService
 
 
 def build_services(
@@ -25,7 +27,7 @@ def build_services(
     *,
     backend=None,
 ) -> tuple[AssistantService, SpeechService, SpeechToTextService]:
-    """Initialize SQLite repositories, semantic classifier, TTS, STT, and assistant service."""
+    """Initialize SQLite repositories, semantic classifier, TTS, STT, weather, holidays, and assistant."""
     database = Database(config.db_path)
     database.migrate_legacy_txt(config.legacy_notes_path)
 
@@ -44,11 +46,19 @@ def build_services(
         language=config.stt_language,
         sample_rate=config.stt_sample_rate,
     )
+    weather_service = WeatherService(timeout=config.http_timeout)
+    holiday_service = HolidayService(
+        cache_dir=config.cache_dir / "holidays",
+        timeout=config.http_timeout,
+    )
     assistant = AssistantService(
         classifier=classifier,
         notes=notes,
         history=history,
         open_browser=config.open_browser,
+        weather_service=weather_service,
+        holiday_service=holiday_service,
+        default_city=config.default_city,
     )
     return assistant, tts, stt
 

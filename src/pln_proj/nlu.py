@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -11,6 +12,12 @@ import unicodedata
 import numpy as np
 
 from pln_proj.intents import INTENT_SPECS, IntentId, IntentSpec
+from pln_proj.parsing import (
+    extract_business_days_params,
+    extract_holiday_params,
+    extract_weather_params,
+    parse_portuguese_date,
+)
 
 
 class EmbeddingBackend(Protocol):
@@ -102,6 +109,15 @@ class ExtractedSlots:
     note_id: int | None = None
     new_content: str | None = None
     clear_all: bool = False
+    city: str | None = None
+    forecast_days: int | None = None
+    is_forecast: bool = False
+    target_date: datetime.date | None = None
+    year: int | None = None
+    month: int | None = None
+    business_days_count: int | None = None
+    holiday_mode: str | None = None
+    holiday_name_hint: str | None = None
 
 
 def _strip_accents(text: str) -> str:
@@ -213,10 +229,13 @@ class SemanticIntentClassifier:
 
         words = cleaned.split()
         variants: list[tuple[str, float]] = [(cleaned, 1.0)]
-        # Initial word windows prevent semantic dilution when commands carry long payloads.
+        # Initial word windows prevent semantic dilution when commands carry payloads.
         if len(words) > 4:
             variants.append((" ".join(words[:4]), 0.95))
+        if len(words) > 3:
             variants.append((" ".join(words[:3]), 0.92))
+        if len(words) >= 3:
+            variants.append((" ".join(words[:2]), 0.76))
 
         variant_vectors = _l2_normalize(
             self.backend.encode([variant_text for variant_text, _ in variants])
@@ -291,18 +310,23 @@ class SemanticIntentClassifier:
 _ID_PATTERN = re.compile(r"(?:#|n[úu]mero\s+|num\s+|id\s+)?\b(\d+)\b", re.IGNORECASE)
 
 _ANOTAR_PREFIXES = (
-    r"^(?:por favor\s+)?(?:não me deixe esquecer(?:\s+de)?|"
-    r"preciso (?:anotar|lembrar)(?:\s+de)?|"
-    r"quero (?:anotar|criar|fazer|adicionar|salvar|registrar|escrever)(?:\s+(?:um|uma))?(?:\s+(?:novo|nova))?(?:\s+(?:lembrete|anotação|nota))?(?:\s+(?:de|sobre|que|para|pra))?|"
-    r"(?:me\s+)?lembr[ae](?:r)?(?:\s+de)?|"
-    r"(?:anot[ae]|anotar|adicion(?:e|ar)|cri(?:e|ar)|salv(?:e|ar)|guard(?:e|ar)|registr(?:e|ar)|escrev(?:a|er))(?:\s+isso)?(?:\s+(?:um|uma))?(?:\s+(?:novo|nova))?(?:\s+(?:lembrete|anotação|nota))?(?:\s+(?:de|sobre|que|para|pra))?|"
-    r"(?:novo|nova)\s+(?:lembrete|anotação|nota)(?:\s+(?:de|sobre|para|pra))?)\s*[:\-–]?\s*"
+    r"^(?:por favor\s+)?(?:não me deixe esquecer(?:\s+de\b)?|"
+    r"preciso (?:anotar|lembrar)(?:\s+de\b)?|"
+    r"quero (?:anotar|criar|fazer|adicionar|salvar|registrar|escrever)(?:\s+(?:um|uma)\b)?(?:\s+(?:novo|nova)\b)?(?:\s+(?:lembrete|anotação|anotacao|nota)\b)?(?:\s+(?:de|sobre|que|para|pra)\b)?|"
+    r"(?:me\s+)?lembr(?:ar|e|a)(?:\s+de\b)?|"
+    r"(?:anot(?:ar|e|a)|adicion(?:ar|e|a)|cri(?:ar|e|a)|salv(?:ar|e|a)|guard(?:ar|e|a)|registr(?:ar|e|a)|escrev(?:er|a|e))(?:\s+isso\b)?(?:\s+(?:um|uma)\b)?(?:\s+(?:novo|nova)\b)?(?:\s+(?:lembrete|anotação|anotacao|nota)\b)?(?:\s+(?:de|sobre|que|para|pra)\b)?|"
+    r"(?:novo|nova)\s+(?:lembrete|anotação|anotacao|nota)\b(?:\s+(?:de|sobre|para|pra)\b)?)\s*[:\-–]?\s*"
 )
 
 _PESQUISAR_PREFIXES = (
     r"^(?:por favor\s+)?(?:me\s+ajud[ae]\s+a\s+pesquisar(?:\s+(?:sobre|por))?|"
     r"(?:quero|preciso|pode|fazer\s+(?:uma)?)\s+pesquis(?:ar|a)(?:\s+no\s+google)?(?:\s+(?:sobre|por))?|"
-    r"(?:pesquis[ae]r?|busc(?:a|ar)|procur(?:a|ar)|google)(?:\s+na\s+internet)?(?:\s+no\s+google)?(?:\s+(?:sobre|por|de))?)\s*[:\-–]?\s*"
+    r"(?:pesquis(?:ar|e|a)|busc(?:ar|a|e)|procur(?:ar|a|e)|google)(?:\s+na\s+internet)?(?:\s+no\s+google)?(?:\s+(?:sobre|por|de))?)\s*[:\-–]?\s*"
+)
+
+_PESQUISAR_SUFFIX_RE = re.compile(
+    r"\s+(?:no\s+google|na\s+internet)\s*$",
+    re.IGNORECASE,
 )
 
 _CLEAR_ALL_RE = re.compile(
@@ -317,10 +341,10 @@ _UPDATE_SPLIT_RE = re.compile(
 
 _CRUD_STOP_PREFIX = re.compile(
     r"^(?:por favor\s+)?(?:pode\s+)?(?:editar|alterar|atualizar|mudar|corrigir|modificar|substituir|trocar(?:\s+o\s+texto)?|renomear|"
-    r"concluir|marcar|finalizar|completar|riscar|dar\s+baixa(?:\s+em|\s+na|\s+no)?|"
+    r"concluir|marcar|finalizar|completar|riscar|dar\s+baixa(?:\s+em|\s+na|\s+no)?|j[áa]\s+fiz|"
     r"apagar|excluir|remover|deletar|tirar|descartar)"
-    r"(?:\s+(?:o|a|os|as))?"
-    r"(?:\s+(?:lembrete|anotação|anotacao|nota|tarefa))?"
+    r"(?:\s+(?:o|a|os|as)\b)?"
+    r"(?:\s+(?:lembrete|anotação|anotacao|nota|tarefa)\b)?"
     r"(?:\s+(?:com\s+o\s+texto|sobre|dos|das|do|da|de|número|numero|id|#)(?=\s|$))?\s*",
     re.IGNORECASE,
 )
@@ -336,11 +360,44 @@ def has_anotar_cue(text: str) -> bool:
     return bool(re.match(_ANOTAR_PREFIXES, text.strip(), flags=re.IGNORECASE))
 
 
-def extract_slots(intent: IntentId, text: str) -> ExtractedSlots:
-    """Extract command arguments (content, query, note ID) from Portuguese text."""
+def extract_slots(
+    intent: IntentId,
+    text: str,
+    *,
+    reference_date: datetime.date | None = None,
+) -> ExtractedSlots:
+    """Extract command arguments (content, query, note ID, weather, dates) from Portuguese text."""
     raw = text.strip()
     if not raw:
         return ExtractedSlots()
+
+    if intent == IntentId.CLIMA:
+        params = extract_weather_params(raw, reference_date=reference_date)
+        return ExtractedSlots(
+            city=params.city,
+            target_date=params.target_date,
+            forecast_days=params.forecast_days,
+            is_forecast=params.is_forecast,
+        )
+
+    if intent == IntentId.FERIADOS:
+        params = extract_holiday_params(raw, reference_date=reference_date)
+        return ExtractedSlots(
+            holiday_mode=params.mode,
+            target_date=params.target_date,
+            year=params.year,
+            month=params.month,
+            holiday_name_hint=params.holiday_name_hint,
+        )
+
+    if intent == IntentId.DIAS_UTEIS:
+        params = extract_business_days_params(raw, reference_date=reference_date)
+        return ExtractedSlots(
+            holiday_mode=params.mode,
+            target_date=params.target_date,
+            business_days_count=params.business_days_count,
+            holiday_name_hint=params.holiday_name_hint,
+        )
 
     if intent == IntentId.ANOTAR:
         content = re.sub(_ANOTAR_PREFIXES, "", raw, count=1, flags=re.IGNORECASE).strip(" .:-")
@@ -350,6 +407,7 @@ def extract_slots(intent: IntentId, text: str) -> ExtractedSlots:
 
     if intent == IntentId.PESQUISAR:
         query = re.sub(_PESQUISAR_PREFIXES, "", raw, count=1, flags=re.IGNORECASE).strip(" ?.!")
+        query = _PESQUISAR_SUFFIX_RE.sub("", query).strip(" ?.!")
         if query and _strip_accents(query) not in {"google", "pesquisa", "duvida", "ajuda"}:
             return ExtractedSlots(query=query)
         return ExtractedSlots()

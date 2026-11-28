@@ -7,12 +7,15 @@ from pln_proj.modules.comandos_respostas import (
     comandos_agradecimento,
     comandos_anotar,
     comandos_atualizar_anotacao,
+    comandos_clima,
     comandos_como_funciona,
     comandos_concluir_anotacao,
     comandos_data,
+    comandos_dias_uteis,
     comandos_emocao,
     comandos_encerrar,
     comandos_excluir_anotacao,
+    comandos_feriados,
     comandos_funcoes,
     comandos_horas,
     comandos_identidade,
@@ -35,6 +38,9 @@ class IntentId(StrEnum):
     PESQUISAR = "pesquisar"
     HORAS = "horas"
     DATA = "data"
+    CLIMA = "clima"
+    FERIADOS = "feriados"
+    DIAS_UTEIS = "dias_uteis"
     EMOCAO = "emocao"
     IDENTIDADE = "identidade"
     SAUDACAO = "saudacao"
@@ -102,6 +108,21 @@ INTENT_SPECS: tuple[IntentSpec, ...] = (
         id=IntentId.DATA,
         description="Report the current date",
         anchors=tuple(comandos_data),
+    ),
+    IntentSpec(
+        id=IntentId.CLIMA,
+        description="Check current weather and forecast using Open-Meteo",
+        anchors=tuple(comandos_clima),
+    ),
+    IntentSpec(
+        id=IntentId.FERIADOS,
+        description="List national holidays, next holiday, and holiday bridges (emendas) via BrasilAPI",
+        anchors=tuple(comandos_feriados),
+    ),
+    IntentSpec(
+        id=IntentId.DIAS_UTEIS,
+        description="Calculate business days until a date or delivery deadlines skipping national holidays",
+        anchors=tuple(comandos_dias_uteis),
     ),
     IntentSpec(
         id=IntentId.EMOCAO,

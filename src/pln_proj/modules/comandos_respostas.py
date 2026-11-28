@@ -49,7 +49,8 @@ comandos_atualizar_anotacao = [
 
 comandos_concluir_anotacao = [
     'concluir lembrete', 'concluir anotação', 'concluir tarefa',
-    'marcar lembrete como concluído', 'marcar nota como feita',
+    'marcar lembrete como concluído', 'marcar o lembrete como concluído',
+    'marcar nota como feita', 'marcar nota como concluída',
     'finalizar lembrete', 'já fiz esse lembrete', 'completar tarefa',
     'riscar lembrete', 'dar baixa na anotação',
     'já comprei o que estava no lembrete', 'marcar a tarefa de hoje como concluída',
@@ -70,6 +71,8 @@ comandos_pesquisar = [
     'pesquisar no google', 'fazer uma pesquisa', 'quero pesquisar', 'buscar',
     'procurar no google', 'procurar', 'google', 'me ajude a pesquisar',
     'tira uma dúvida', 'tirar uma dúvida', 'pesquise na internet sobre',
+    'pesquisar sobre', 'pesquisar sobre algo', 'pesquisar por',
+    'buscar sobre', 'pesquisar algo no google', 'buscar algo no google',
 ]
 
 comandos_horas = [
@@ -84,6 +87,37 @@ comandos_data = [
     'qual a data de hoje', 'data de hoje', 'data', 'que data é hoje',
     'qual é a data', 'me diga a data', 'hoje é que dia', 'dia de hoje',
     'qual o dia de hoje', 'data atual', 'que dia estamos',
+]
+
+comandos_clima = [
+    'como está o tempo', 'como está o clima', 'qual o clima agora',
+    'clima em', 'tempo em', 'previsão do tempo', 'previsão do tempo para amanhã',
+    'qual a previsão do tempo', 'previsão do clima', 'como vai ficar o tempo',
+    'vai chover hoje', 'vai chover amanhã', 'qual a temperatura agora',
+    'quantos graus está fazendo', 'temperatura em', 'previsão para os próximos dias',
+    'como está o tempo hoje em', 'me diga a previsão do tempo',
+    'vai fazer sol ou chuva', 'clima hoje', 'previsão semanal do tempo',
+]
+
+comandos_feriados = [
+    'qual o próximo feriado', 'quando é o próximo feriado', 'próximo feriado',
+    'quais os feriados do ano', 'feriados nacionais', 'lista de feriados',
+    'feriados de', 'quais feriados têm este ano', 'feriados deste mês',
+    'hoje é feriado', 'amanhã é feriado', 'essa data é feriado',
+    'quais feriados têm emenda', 'vai ter emenda', 'emendas de feriado',
+    'próxima emenda', 'próximo feriadão', 'feriados prolongados',
+    'tem feriado essa semana', 'tem algum feriado com emenda',
+    'me avise das emendas de feriado',
+]
+
+comandos_dias_uteis = [
+    'quantos dias úteis faltam para', 'calcular dias úteis', 'dias úteis até',
+    'quantos dias úteis para a entrega', 'quantos dias úteis faltam para a entrega',
+    'prazo em dias úteis', 'prazo de entrega em dias úteis',
+    'qual data cai daqui a dias úteis', 'somar dias úteis',
+    'entrega em dias úteis', 'quantos dias úteis tem até',
+    'amanhã é dia útil', 'hoje é dia útil', 'essa data é dia útil',
+    'contar dias úteis até uma data', 'calcular prazo de entrega',
 ]
 
 comandos_emocao = [
@@ -127,6 +161,9 @@ comandos = [
     comandos_pesquisar,
     comandos_horas,
     comandos_data,
+    comandos_clima,
+    comandos_feriados,
+    comandos_dias_uteis,
     comandos_emocao,
     comandos_identidade,
     comandos_saudacao,
@@ -137,18 +174,21 @@ comandos = [
 # Assistant response templates
 texto_funcionalidades = (
     'Posso criar, listar, editar, concluir e excluir lembretes e anotações, '
-    'fazer pesquisas no Google, falar as horas e informar a data por extenso.'
+    'fazer pesquisas no Google, consultar o clima e a previsão do tempo, '
+    'informar feriados nacionais e emendas, calcular dias úteis para entregas, '
+    'falar as horas e informar a data por extenso.'
 )
 texto_como_funciona = (
     'É bem simples! Quando você digita ou fala no microfone (onde sua voz vira texto na hora), '
     'eu uso uma inteligência artificial (um programa que aprende a comparar ideias parecidas) '
     'para entender o que você quer, sem precisar de palavras decoradas. '
     'Os seus lembretes ficam armazenados localmente no seu computador para não se perderem, '
+    'também consulto o clima via Open-Meteo e feriados nacionais pela BrasilAPI, '
     'e no fim eu mostro a resposta na tela e também falo em voz alta com você!'
 )
 respostas_identidade = [
     'Eu sou a Bebeta, sua assistente pessoal!',
-    'Meu nome é Bebeta! Estou aqui para ajudar com suas anotações, pesquisas, horas e datas.',
+    'Meu nome é Bebeta! Estou aqui para ajudar com suas anotações, clima, feriados, dias úteis, pesquisas, horas e datas.',
     'Prazer, eu sou a Bebeta!',
 ]
 respostas_saudacao = [

@@ -48,6 +48,8 @@ class AppConfig:
     open_browser: bool = True
     stt_language: str = "pt-BR"
     stt_sample_rate: int = 16_000
+    default_city: str | None = None
+    http_timeout: float = 10.0
 
     @classmethod
     def from_env(
@@ -71,6 +73,8 @@ class AppConfig:
             if tts_enabled is not None
             else _env_bool("PLN_TTS_ENABLED", True)
         )
+        raw_city = (os.getenv("PLN_DEFAULT_CITY") or "").strip()
+        raw_timeout = _env_float("PLN_HTTP_TIMEOUT", 10.0)
         return cls(
             db_path=resolved_db,
             legacy_notes_path=resolved_legacy,
@@ -85,4 +89,6 @@ class AppConfig:
             open_browser=_env_bool("PLN_OPEN_BROWSER", True),
             stt_language=os.getenv("PLN_STT_LANGUAGE") or "pt-BR",
             stt_sample_rate=_env_int("PLN_STT_SAMPLE_RATE", 16_000),
+            default_city=raw_city or None,
+            http_timeout=raw_timeout if raw_timeout > 0 else 10.0,
         )

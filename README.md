@@ -1,6 +1,6 @@
 # bebeta-assistente
 
-Assistente pessoal de linha de comando em português para gerenciar anotações/lembretes, fazer pesquisas no navegador e consultar hora e data.
+Assistente pessoal de linha de comando em português para gerenciar anotações/lembretes, consultar clima e previsão do tempo, verificar feriados nacionais/emendas, calcular dias úteis para entregas, fazer pesquisas no navegador e consultar hora e data.
 
 ## O que é
 
@@ -26,7 +26,14 @@ A Bebeta é uma assistente que roda no terminal. Ela entende comandos em linguag
    - Gera áudio com `gTTS` (com cache local por hash SHA-256) e reproduz via `pygame.mixer` (ou `ffplay`, se necessário).
    - Se estiver sem internet ou sem dispositivo de áudio, tenta fallback offline (`espeak-ng`, `espeak` ou `pyttsx3`) sem interromper o programa.
 
-5. **Interface no terminal (`src/pln_proj/ui.py`)**
+5. **Clima e previsão (`src/pln_proj/weather.py`)**
+   - Integração sem autenticação com a [Open-Meteo](https://open-meteo.com) (Geocoding API + Forecast API), traduzindo códigos WMO para português com temperatura, sensação térmica, umidade, vento, máxima/mínima e probabilidade de chuva (até 16 dias).
+
+6. **Feriados nacionais, emendas e dias úteis (`src/pln_proj/holidays.py`)**
+   - Consulta `GET https://brasilapi.com.br/api/feriados/v1/{ano}` ([BrasilAPI](https://brasilapi.com.br/docs)) sem autenticação, com cache local em disco.
+   - Lista feriados por ano/mês, identifica o próximo feriado, avisa sobre emendas (terças e quintas) e feriados prolongados (segundas e sextas), verifica se uma data é dia útil e calcula dias úteis até uma entrega ou a data final para um prazo em dias úteis.
+
+7. **Interface no terminal (`src/pln_proj/ui.py`)**
    - Usa `Rich` para exibir respostas, menu de ajuda e tabela de anotações.
    - Também possui modo texto simples (`--plain`).
 
@@ -56,6 +63,9 @@ Em linguagem natural:
 - `"concluir lembrete 1"` / `"já fiz a nota dos ovos"`
 - `"apagar lembrete 1"` / `"apagar todos os lembretes"`
 - `"pesquisar sobre python"`
+- `"como está o tempo em São Paulo?"` / `"previsão para amanhã no Rio"` / `"previsão para os próximos 5 dias em Curitiba"`
+- `"qual o próximo feriado?"` / `"feriados de 2026"` / `"quais feriados têm emenda?"` / `"amanhã é feriado?"`
+- `"quantos dias úteis faltam para 25/12?"` / `"prazo de 10 dias úteis"` / `"amanhã é dia útil?"`
 - `"que horas são?"` / `"qual a data de hoje?"`
 
 Atalhos com barra na interface Rich:
@@ -78,3 +88,5 @@ Atalhos com barra na interface Rich:
 - `PLN_OPEN_BROWSER`: `true` ou `false` para abrir pesquisas no navegador
 - `PLN_STT_LANGUAGE`: idioma do reconhecimento de voz no `/mic` (padrão: `pt-BR`)
 - `PLN_STT_SAMPLE_RATE`: taxa de amostragem do microfone em Hz (padrão: `16000`)
+- `PLN_DEFAULT_CITY`: cidade padrão para consultas de clima quando nenhuma cidade for mencionada (opcional)
+- `PLN_HTTP_TIMEOUT`: tempo limite em segundos para chamadas HTTP (Open-Meteo e BrasilAPI; padrão: `10.0`)

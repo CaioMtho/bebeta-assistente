@@ -70,6 +70,9 @@ class TerminalUI:
             ("Concluir anotação", "\"concluir lembrete 1\", \"já fiz a nota dos ovos\""),
             ("Excluir anotação", "\"apagar lembrete 1\", \"remover nota dos ovos\", \"limpar lembretes\""),
             ("Pesquisar", "\"pesquisar sobre python\", \"buscar receita no google\""),
+            ("Clima e Previsão", "\"como está o tempo em São Paulo?\", \"previsão amanhã no Rio\", \"vai chover em Curitiba?\""),
+            ("Feriados e Emendas", "\"qual o próximo feriado?\", \"feriados de 2026\", \"quais feriados têm emenda?\""),
+            ("Dias Úteis e Prazos", "\"quantos dias úteis faltam para 25/12?\", \"prazo de 10 dias úteis\", \"amanhã é dia útil?\""),
             ("Hora e Data", "\"que horas são?\", \"qual a data de hoje?\""),
             ("Controles do menu", "/ajuda  |  /notas  |  /mic  |  /microfone  |  /mudo  |  /parar  |  /limpar  |  /sair"),
         ]
