@@ -6,39 +6,19 @@ import json
 from pathlib import Path
 import time
 from typing import Any, Callable
-import unicodedata
-import urllib.error
-import urllib.request
+
+from pln_proj.utils import (
+    DEFAULT_HTTP_TIMEOUT_SECONDS,
+    MONTHS_PT,
+    WEEKDAYS_PT,
+    format_br_date,
+    http_get_json,
+    normalize_text,
+)
 
 BRASILAPI_FERIADOS_URL = "https://brasilapi.com.br/api/feriados/v1/{year}"
-DEFAULT_TIMEOUT_SECONDS = 10.0
-DEFAULT_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60  # 7 days
+DEFAULT_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
 MAX_BUSINESS_DAYS_STEP = 3650
-
-WEEKDAYS_PT = (
-    "segunda-feira",
-    "terça-feira",
-    "quarta-feira",
-    "quinta-feira",
-    "sexta-feira",
-    "sábado",
-    "domingo",
-)
-
-MONTHS_PT = (
-    "janeiro",
-    "fevereiro",
-    "março",
-    "abril",
-    "maio",
-    "junho",
-    "julho",
-    "agosto",
-    "setembro",
-    "outubro",
-    "novembro",
-    "dezembro",
-)
 
 _HOLIDAY_ALIASES: dict[str, tuple[str, ...]] = {
     "ano novo": ("confraternizacao universal", "confraternizacao mundial", "ano novo"),
@@ -52,63 +32,11 @@ _HOLIDAY_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 class HolidayError(Exception):
-    """Base error for BrasilAPI holiday queries."""
-
-
-def _normalize_text(text: str) -> str:
-    return "".join(
-        ch
-        for ch in unicodedata.normalize("NFKD", text.strip().lower())
-        if not unicodedata.combining(ch)
-    )
-
-
-def _format_br_date(value: datetime.date, *, include_year: bool = True) -> str:
-    return value.strftime("%d/%m/%Y" if include_year else "%d/%m")
-
-
-def _default_http_get_json(url: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> Any:
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": "bebeta-assistente/0.1",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            raise HolidayError(
-                "A BrasilAPI não possui feriados cadastrados para o ano informado."
-            ) from exc
-        if exc.code == 400:
-            raise HolidayError("Ano inválido para consulta de feriados na BrasilAPI.") from exc
-        raise HolidayError(
-            f"A BrasilAPI retornou erro HTTP {exc.code} ao consultar feriados."
-        ) from exc
-    except urllib.error.URLError as exc:
-        raise HolidayError(
-            "Não foi possível conectar à BrasilAPI para consultar os feriados. Verifique sua conexão com a internet."
-        ) from exc
-    except TimeoutError as exc:
-        raise HolidayError(
-            "A BrasilAPI demorou demais para responder. Tente novamente em instantes."
-        ) from exc
-    except OSError as exc:
-        raise HolidayError(f"Erro de rede ao consultar feriados: {exc}") from exc
-
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise HolidayError("Resposta inválida recebida da BrasilAPI.") from exc
+    pass
 
 
 @dataclass(frozen=True)
 class Holiday:
-    """Brazilian national holiday returned by BrasilAPI."""
-
     date: datetime.date
     name: str
     holiday_type: str = "national"
@@ -120,36 +48,30 @@ class Holiday:
 
 @dataclass(frozen=True)
 class BridgeInfo:
-    """Information about a holiday bridge ('emenda') or prolonged weekend ('feriadão')."""
-
     holiday: Holiday
-    kind: str  # "emenda" (Tuesday/Thursday) or "prolongado" (Monday/Friday)
+    kind: str
     bridge_date: datetime.date | None
     span_start: datetime.date
     span_end: datetime.date
     total_days: int
 
     def short_note(self) -> str:
+        span_label = (
+            f"({format_br_date(self.span_start, include_year=False)} a "
+            f"{format_br_date(self.span_end, include_year=False)})"
+        )
         if self.kind == "emenda" and self.bridge_date is not None:
             bridge_weekday = WEEKDAYS_PT[self.bridge_date.weekday()]
             return (
                 f"possível emenda na {bridge_weekday} "
-                f"({_format_br_date(self.bridge_date, include_year=False)}), "
-                f"formando {self.total_days} dias seguidos "
-                f"({_format_br_date(self.span_start, include_year=False)} a "
-                f"{_format_br_date(self.span_end, include_year=False)})"
+                f"({format_br_date(self.bridge_date, include_year=False)}), "
+                f"formando {self.total_days} dias seguidos {span_label}"
             )
-        return (
-            f"feriado prolongado de {self.total_days} dias "
-            f"({_format_br_date(self.span_start, include_year=False)} a "
-            f"{_format_br_date(self.span_end, include_year=False)})"
-        )
+        return f"feriado prolongado de {self.total_days} dias {span_label}"
 
 
 @dataclass(frozen=True)
 class DateStatus:
-    """Business-day, holiday, and bridge-day status for a specific date."""
-
     date: datetime.date
     is_business_day: bool
     is_weekend: bool
@@ -160,8 +82,6 @@ class DateStatus:
 
 @dataclass(frozen=True)
 class BusinessDaysResult:
-    """Result of counting business days between two dates."""
-
     start_date: datetime.date
     end_date: datetime.date
     business_days: int
@@ -177,8 +97,6 @@ class BusinessDaysResult:
 
 @dataclass(frozen=True)
 class DeliveryDeadlineResult:
-    """Result of adding N business days to a start date."""
-
     start_date: datetime.date
     business_days: int
     target_date: datetime.date
@@ -191,71 +109,36 @@ def classify_holiday_bridge(
     holiday: Holiday,
     holiday_dates: set[datetime.date] | None = None,
 ) -> BridgeInfo | None:
-    """Determine if a holiday creates an 'emenda' (Tue/Thu) or prolonged weekend (Mon/Fri)."""
     known_dates = holiday_dates or {holiday.date}
     weekday = holiday.date.weekday()
+    if weekday not in (0, 1, 3, 4):
+        return None
 
-    if weekday == 1:  # Tuesday -> Monday bridge
-        bridge_day = holiday.date - datetime.timedelta(days=1)
-        if bridge_day not in known_dates:
-            return BridgeInfo(
-                holiday=holiday,
-                kind="emenda",
-                bridge_date=bridge_day,
-                span_start=holiday.date - datetime.timedelta(days=3),
-                span_end=holiday.date,
-                total_days=4,
-            )
-        return BridgeInfo(
-            holiday=holiday,
-            kind="prolongado",
-            bridge_date=None,
-            span_start=holiday.date - datetime.timedelta(days=3),
-            span_end=holiday.date,
-            total_days=4,
-        )
+    if weekday in (1, 3):
+        is_tuesday = weekday == 1
+        bridge_day = holiday.date + datetime.timedelta(days=-1 if is_tuesday else 1)
+        has_emenda = bridge_day not in known_dates
+        kind = "emenda" if has_emenda else "prolongado"
+        bridge_date = bridge_day if has_emenda else None
+        start_offset = -3 if is_tuesday else 0
+        end_offset = 0 if is_tuesday else 3
+        total_days = 4
+    else:
+        is_monday = weekday == 0
+        kind = "prolongado"
+        bridge_date = None
+        start_offset = -2 if is_monday else 0
+        end_offset = 0 if is_monday else 2
+        total_days = 3
 
-    if weekday == 3:  # Thursday -> Friday bridge
-        bridge_day = holiday.date + datetime.timedelta(days=1)
-        if bridge_day not in known_dates:
-            return BridgeInfo(
-                holiday=holiday,
-                kind="emenda",
-                bridge_date=bridge_day,
-                span_start=holiday.date,
-                span_end=holiday.date + datetime.timedelta(days=3),
-                total_days=4,
-            )
-        return BridgeInfo(
-            holiday=holiday,
-            kind="prolongado",
-            bridge_date=None,
-            span_start=holiday.date,
-            span_end=holiday.date + datetime.timedelta(days=3),
-            total_days=4,
-        )
-
-    if weekday == 0:  # Monday -> Sat..Mon
-        return BridgeInfo(
-            holiday=holiday,
-            kind="prolongado",
-            bridge_date=None,
-            span_start=holiday.date - datetime.timedelta(days=2),
-            span_end=holiday.date,
-            total_days=3,
-        )
-
-    if weekday == 4:  # Friday -> Fri..Sun
-        return BridgeInfo(
-            holiday=holiday,
-            kind="prolongado",
-            bridge_date=None,
-            span_start=holiday.date,
-            span_end=holiday.date + datetime.timedelta(days=2),
-            total_days=3,
-        )
-
-    return None
+    return BridgeInfo(
+        holiday=holiday,
+        kind=kind,
+        bridge_date=bridge_date,
+        span_start=holiday.date + datetime.timedelta(days=start_offset),
+        span_end=holiday.date + datetime.timedelta(days=end_offset),
+        total_days=total_days,
+    )
 
 
 def _parse_holidays_payload(payload: Any) -> tuple[Holiday, ...]:
@@ -276,19 +159,40 @@ def _parse_holidays_payload(payload: Any) -> tuple[Holiday, ...]:
                 holiday_type=str(item.get("type", "national")).strip(),
             )
         )
-    holidays.sort(key=lambda h: h.date)
+    holidays.sort(key=lambda holiday: holiday.date)
     return tuple(holidays)
 
 
-class HolidayService:
-    """Client and calculator for Brazilian national holidays and business days via BrasilAPI."""
+def _collect_bridges_in_range(
+    holiday_map: dict[datetime.date, Holiday],
+    range_start: datetime.date,
+    range_end: datetime.date,
+) -> tuple[BridgeInfo, ...]:
+    holiday_dates = set(holiday_map.keys())
+    bridges: list[BridgeInfo] = []
+    seen_holiday_dates: set[datetime.date] = set()
+    for holiday in holiday_map.values():
+        bridge_info = classify_holiday_bridge(holiday, holiday_dates)
+        if bridge_info is None or bridge_info.kind != "emenda":
+            continue
+        in_range = (range_start < holiday.date <= range_end) or (
+            bridge_info.bridge_date is not None
+            and range_start < bridge_info.bridge_date <= range_end
+        )
+        if in_range and holiday.date not in seen_holiday_dates:
+            seen_holiday_dates.add(holiday.date)
+            bridges.append(bridge_info)
+    bridges.sort(key=lambda bridge: bridge.holiday.date)
+    return tuple(bridges)
 
+
+class HolidayService:
     def __init__(
         self,
         *,
         http_get_json: Callable[[str], Any] | None = None,
         cache_dir: Path | None = None,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
         cache_ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS,
     ) -> None:
         self._http_get_json = http_get_json
@@ -300,7 +204,23 @@ class HolidayService:
     def _get_json(self, url: str) -> Any:
         if self._http_get_json is not None:
             return self._http_get_json(url)
-        return _default_http_get_json(url, timeout=self._timeout)
+        return http_get_json(
+            url,
+            timeout=self._timeout,
+            error_class=HolidayError,
+            http_error_template="A BrasilAPI retornou erro HTTP {code} ao consultar feriados.",
+            connection_error_message=(
+                "Não foi possível conectar à BrasilAPI para consultar os feriados. "
+                "Verifique sua conexão com a internet."
+            ),
+            timeout_error_message="A BrasilAPI demorou demais para responder. Tente novamente em instantes.",
+            network_error_prefix="Erro de rede ao consultar feriados",
+            invalid_json_message="Resposta inválida recebida da BrasilAPI.",
+            status_messages={
+                404: "A BrasilAPI não possui feriados cadastrados para o ano informado.",
+                400: "Ano inválido para consulta de feriados na BrasilAPI.",
+            },
+        )
 
     def _cache_file(self, year: int) -> Path | None:
         if self._cache_dir is None:
@@ -308,25 +228,24 @@ class HolidayService:
         return self._cache_dir / f"feriados_{year}.json"
 
     def _load_disk_cache(self, year: int) -> tuple[tuple[Holiday, ...] | None, bool]:
-        """Return (holidays, is_fresh) from disk cache if available."""
-        path = self._cache_file(year)
-        if path is None or not path.exists():
+        cache_path = self._cache_file(year)
+        if cache_path is None or not cache_path.exists():
             return None, False
         try:
-            age = time.time() - path.stat().st_mtime
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            cache_age = time.time() - cache_path.stat().st_mtime
+            payload = json.loads(cache_path.read_text(encoding="utf-8"))
             holidays = _parse_holidays_payload(payload)
-            return holidays, age <= self._cache_ttl_seconds
+            return holidays, cache_age <= self._cache_ttl_seconds
         except Exception:
             return None, False
 
     def _save_disk_cache(self, year: int, payload: Any) -> None:
-        path = self._cache_file(year)
-        if path is None:
+        cache_path = self._cache_file(year)
+        if cache_path is None:
             return
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            cache_path.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
@@ -334,7 +253,6 @@ class HolidayService:
             pass
 
     def get_holidays(self, year: int) -> tuple[Holiday, ...]:
-        """Fetch and cache all Brazilian national holidays for a given year."""
         if year < 1900 or year > 2199:
             raise HolidayError(
                 f"Ano {year} fora da faixa suportada para consulta de feriados (1900 a 2199)."
@@ -363,26 +281,24 @@ class HolidayService:
             raise
 
     def get_holiday_map(self, start_year: int, end_year: int) -> dict[datetime.date, Holiday]:
-        """Return a mapping of date -> Holiday covering start_year..end_year inclusive."""
-        low, high = min(start_year, end_year), max(start_year, end_year)
-        result: dict[datetime.date, Holiday] = {}
-        for year in range(low, high + 1):
+        start_year, end_year = min(start_year, end_year), max(start_year, end_year)
+        holiday_map: dict[datetime.date, Holiday] = {}
+        for year in range(start_year, end_year + 1):
             for holiday in self.get_holidays(year):
-                result[holiday.date] = holiday
-        return result
+                holiday_map[holiday.date] = holiday
+        return holiday_map
 
     def next_holiday(
         self,
         reference_date: datetime.date | None = None,
     ) -> tuple[Holiday, BridgeInfo | None]:
-        """Find the next national holiday on or after reference_date."""
-        ref = reference_date or datetime.date.today()
-        for year in (ref.year, ref.year + 1):
+        reference_date = reference_date or datetime.date.today()
+        for year in (reference_date.year, reference_date.year + 1):
             holidays = self.get_holidays(year)
-            date_set = {h.date for h in holidays}
+            holiday_dates = {holiday.date for holiday in holidays}
             for holiday in holidays:
-                if holiday.date >= ref:
-                    return holiday, classify_holiday_bridge(holiday, date_set)
+                if holiday.date >= reference_date:
+                    return holiday, classify_holiday_bridge(holiday, holiday_dates)
         raise HolidayError("Não foi possível localizar o próximo feriado nacional.")
 
     def find_bridges(
@@ -392,19 +308,18 @@ class HolidayService:
         from_date: datetime.date | None = None,
         only_emendas: bool = False,
     ) -> tuple[BridgeInfo, ...]:
-        """Return holidays in `year` that allow an emenda (Tue/Thu) or prolonged weekend (Mon/Fri)."""
         holidays = self.get_holidays(year)
-        date_set = {h.date for h in holidays}
+        holiday_dates = {holiday.date for holiday in holidays}
         bridges: list[BridgeInfo] = []
         for holiday in holidays:
             if from_date is not None and holiday.date < from_date:
                 continue
-            info = classify_holiday_bridge(holiday, date_set)
-            if info is None:
+            bridge_info = classify_holiday_bridge(holiday, holiday_dates)
+            if bridge_info is None:
                 continue
-            if only_emendas and info.kind != "emenda":
+            if only_emendas and bridge_info.kind != "emenda":
                 continue
-            bridges.append(info)
+            bridges.append(bridge_info)
         return tuple(bridges)
 
     def find_holiday_by_name(
@@ -414,9 +329,8 @@ class HolidayService:
         reference_date: datetime.date | None = None,
         year: int | None = None,
     ) -> Holiday | None:
-        """Find the next matching national holiday by name or common Brazilian alias."""
-        ref = reference_date or datetime.date.today()
-        normalized_query = _normalize_text(name_query)
+        reference_date = reference_date or datetime.date.today()
+        normalized_query = normalize_text(name_query)
         if not normalized_query:
             return None
 
@@ -425,25 +339,23 @@ class HolidayService:
             if alias in normalized_query:
                 search_terms.extend(targets)
 
-        years = (year,) if year is not None else (ref.year, ref.year + 1)
-        for target_year in years:
+        target_years = (year,) if year is not None else (reference_date.year, reference_date.year + 1)
+        for target_year in target_years:
             for holiday in self.get_holidays(target_year):
-                if year is None and holiday.date < ref:
+                if year is None and holiday.date < reference_date:
                     continue
-                norm_name = _normalize_text(holiday.name)
-                if any(term in norm_name or norm_name in term for term in search_terms):
+                normalized_name = normalize_text(holiday.name)
+                if any(term in normalized_name or normalized_name in term for term in search_terms):
                     return holiday
         return None
 
     def check_date(self, target_date: datetime.date) -> DateStatus:
-        """Check whether a date is a business day, weekend, national holiday, or bridge day."""
-        years = {target_date.year}
-        prev_day = target_date - datetime.timedelta(days=1)
+        previous_day = target_date - datetime.timedelta(days=1)
         next_day = target_date + datetime.timedelta(days=1)
-        years.update({prev_day.year, next_day.year})
+        relevant_years = {target_date.year, previous_day.year, next_day.year}
 
-        holiday_map = self.get_holiday_map(min(years), max(years))
-        date_set = set(holiday_map.keys())
+        holiday_map = self.get_holiday_map(min(relevant_years), max(relevant_years))
+        holiday_dates = set(holiday_map.keys())
 
         holiday = holiday_map.get(target_date)
         is_weekend = target_date.weekday() >= 5
@@ -453,11 +365,11 @@ class HolidayService:
         if is_business_day:
             if target_date.weekday() == 0 and next_day in holiday_map:
                 bridge_for = holiday_map[next_day]
-            elif target_date.weekday() == 4 and prev_day in holiday_map:
-                bridge_for = holiday_map[prev_day]
+            elif target_date.weekday() == 4 and previous_day in holiday_map:
+                bridge_for = holiday_map[previous_day]
 
         holiday_bridge = (
-            classify_holiday_bridge(holiday, date_set) if holiday is not None else None
+            classify_holiday_bridge(holiday, holiday_dates) if holiday is not None else None
         )
         return DateStatus(
             date=target_date,
@@ -473,64 +385,39 @@ class HolidayService:
         start_date: datetime.date,
         end_date: datetime.date,
     ) -> BusinessDaysResult:
-        """Count business days in (start_date, end_date], excluding weekends and national holidays."""
         is_past = end_date < start_date
-        low_date, high_date = (end_date, start_date) if is_past else (start_date, end_date)
-        holiday_map = self.get_holiday_map(low_date.year, high_date.year)
-        holiday_dates = set(holiday_map.keys())
+        range_start, range_end = (end_date, start_date) if is_past else (start_date, end_date)
+        holiday_map = self.get_holiday_map(range_start.year, range_end.year)
 
         business_days = 0
         weekend_days = 0
         weekday_holidays: list[Holiday] = []
         all_holidays: list[Holiday] = []
-        seen_bridge_holidays: set[datetime.date] = set()
-        bridges: list[BridgeInfo] = []
 
-        cursor = low_date + datetime.timedelta(days=1)
-        while cursor <= high_date:
+        cursor = range_start + datetime.timedelta(days=1)
+        while cursor <= range_end:
             holiday = holiday_map.get(cursor)
             if holiday is not None:
                 all_holidays.append(holiday)
                 if cursor.weekday() < 5:
                     weekday_holidays.append(holiday)
-                bridge_info = classify_holiday_bridge(holiday, holiday_dates)
-                if (
-                    bridge_info is not None
-                    and bridge_info.kind == "emenda"
-                    and holiday.date not in seen_bridge_holidays
-                ):
-                    seen_bridge_holidays.add(holiday.date)
-                    bridges.append(bridge_info)
             if cursor.weekday() >= 5:
                 weekend_days += 1
             elif holiday is None:
                 business_days += 1
             cursor += datetime.timedelta(days=1)
 
-        # Also check if a bridge day itself falls inside the interval even when its holiday is adjacent.
-        for holiday in holiday_map.values():
-            bridge_info = classify_holiday_bridge(holiday, holiday_dates)
-            if (
-                bridge_info is not None
-                and bridge_info.kind == "emenda"
-                and bridge_info.bridge_date is not None
-                and low_date < bridge_info.bridge_date <= high_date
-                and holiday.date not in seen_bridge_holidays
-            ):
-                seen_bridge_holidays.add(holiday.date)
-                bridges.append(bridge_info)
-
-        bridges.sort(key=lambda item: item.holiday.date)
+        bridges = _collect_bridges_in_range(holiday_map, range_start, range_end)
 
         return BusinessDaysResult(
             start_date=start_date,
             end_date=end_date,
             business_days=business_days,
-            calendar_days=(high_date - low_date).days,
+            calendar_days=(range_end - range_start).days,
             weekend_days=weekend_days,
             weekday_holidays=tuple(weekday_holidays),
             all_holidays=tuple(all_holidays),
-            bridges=tuple(bridges),
+            bridges=bridges,
             end_holiday=holiday_map.get(end_date),
             end_is_weekend=end_date.weekday() >= 5,
             is_past=is_past,
@@ -541,7 +428,6 @@ class HolidayService:
         start_date: datetime.date,
         business_days: int,
     ) -> DeliveryDeadlineResult:
-        """Compute the date N business days after start_date, skipping weekends and national holidays."""
         if business_days < 0:
             raise HolidayError("O número de dias úteis deve ser maior ou igual a zero.")
         if business_days > MAX_BUSINESS_DAYS_STEP:
@@ -585,20 +471,7 @@ class HolidayService:
             counted += 1
 
         _ensure_year((cursor + datetime.timedelta(days=1)).year)
-        holiday_dates = set(holiday_map.keys())
-        bridges: list[BridgeInfo] = []
-        seen: set[datetime.date] = set()
-        for holiday in holiday_map.values():
-            info = classify_holiday_bridge(holiday, holiday_dates)
-            if info is None or info.kind != "emenda":
-                continue
-            in_range = (start_date < holiday.date <= cursor) or (
-                info.bridge_date is not None and start_date < info.bridge_date <= cursor
-            )
-            if in_range and holiday.date not in seen:
-                seen.add(holiday.date)
-                bridges.append(info)
-        bridges.sort(key=lambda item: item.holiday.date)
+        bridges = _collect_bridges_in_range(holiday_map, start_date, cursor)
 
         return DeliveryDeadlineResult(
             start_date=start_date,
@@ -606,8 +479,42 @@ class HolidayService:
             target_date=cursor,
             calendar_days=(cursor - start_date).days,
             weekday_holidays=tuple(weekday_holidays),
-            bridges=tuple(bridges),
+            bridges=bridges,
         )
+
+
+def _format_bridge_summary(
+    bridge: BridgeInfo,
+    *,
+    prolonged_prefix: str,
+    punctuation: str,
+) -> str:
+    if bridge.kind == "emenda":
+        return f" Aviso de emenda: {bridge.short_note()}{punctuation}"
+    return f" {prolonged_prefix} {bridge.short_note()}{punctuation}"
+
+
+def _format_period_holiday_and_bridge_lines(
+    weekday_holidays: tuple[Holiday, ...],
+    bridges: tuple[BridgeInfo, ...],
+    *,
+    holidays_label: str,
+) -> list[str]:
+    extra_lines: list[str] = []
+    if weekday_holidays:
+        holiday_names = ", ".join(
+            f"{holiday.name} ({format_br_date(holiday.date, include_year=False)})"
+            for holiday in weekday_holidays
+        )
+        extra_lines.append(f"{holidays_label}: {holiday_names}.")
+    if bridges:
+        bridge_notes = "; ".join(
+            f"{bridge.holiday.name} ({format_br_date(bridge.holiday.date, include_year=False)}): "
+            f"{bridge.short_note()}"
+            for bridge in bridges
+        )
+        extra_lines.append(f"Aviso de emenda no período: {bridge_notes}.")
+    return extra_lines
 
 
 def format_next_holiday(
@@ -617,32 +524,34 @@ def format_next_holiday(
     reference_date: datetime.date,
     business_days_until: int | None = None,
 ) -> str:
-    """Format the upcoming holiday summary including bridge/emenda alert."""
-    delta = (holiday.date - reference_date).days
-    date_str = _format_br_date(holiday.date)
-    if delta == 0:
-        lead = f"Hoje ({date_str}, {holiday.weekday_pt}) é feriado nacional: {holiday.name}!"
-    elif delta == 1:
-        lead = (
-            f"O próximo feriado nacional é amanhã, {date_str} ({holiday.weekday_pt}): "
+    days_until = (holiday.date - reference_date).days
+    formatted_date = format_br_date(holiday.date)
+    if days_until == 0:
+        summary_text = (
+            f"Hoje ({formatted_date}, {holiday.weekday_pt}) é feriado nacional: {holiday.name}!"
+        )
+    elif days_until == 1:
+        summary_text = (
+            f"O próximo feriado nacional é amanhã, {formatted_date} ({holiday.weekday_pt}): "
             f"{holiday.name}."
         )
     else:
-        biz_part = ""
+        business_days_part = ""
         if business_days_until is not None:
-            biz_label = "dia útil" if business_days_until == 1 else "dias úteis"
-            biz_part = f" ({business_days_until} {biz_label})"
-        lead = (
-            f"O próximo feriado nacional é {holiday.name}, em {date_str} ({holiday.weekday_pt}) "
-            f"— faltam {delta} dias corridos{biz_part}."
+            business_days_label = "dia útil" if business_days_until == 1 else "dias úteis"
+            business_days_part = f" ({business_days_until} {business_days_label})"
+        summary_text = (
+            f"O próximo feriado nacional é {holiday.name}, em {formatted_date} "
+            f"({holiday.weekday_pt}) — faltam {days_until} dias corridos{business_days_part}."
         )
 
     if bridge is not None:
-        if bridge.kind == "emenda":
-            lead += f" Aviso de emenda: {bridge.short_note()}!"
-        else:
-            lead += f" Será um {bridge.short_note()}!"
-    return lead
+        summary_text += _format_bridge_summary(
+            bridge,
+            prolonged_prefix="Será um",
+            punctuation="!",
+        )
+    return summary_text
 
 
 def format_holidays_list(
@@ -651,10 +560,11 @@ def format_holidays_list(
     year: int,
     month: int | None = None,
 ) -> str:
-    """Format a list of national holidays with weekday and emenda/prolongado tags."""
-    date_set = {h.date for h in holidays}
-    filtered = [h for h in holidays if month is None or h.date.month == month]
-    if not filtered:
+    holiday_dates = {holiday.date for holiday in holidays}
+    filtered_holidays = [
+        holiday for holiday in holidays if month is None or holiday.date.month == month
+    ]
+    if not filtered_holidays:
         if month is not None:
             return f"Não há feriados nacionais em {MONTHS_PT[month - 1]} de {year}."
         return f"Não foram encontrados feriados nacionais para {year}."
@@ -662,21 +572,24 @@ def format_holidays_list(
     if month is not None:
         header = f"Feriados nacionais em {MONTHS_PT[month - 1]} de {year}:"
     else:
-        header = f"Feriados nacionais do Brasil em {year} ({len(filtered)}):"
+        header = f"Feriados nacionais do Brasil em {year} ({len(filtered_holidays)}):"
 
     lines = [header]
-    for holiday in filtered:
-        bridge = classify_holiday_bridge(holiday, date_set)
-        tag = ""
-        if bridge is not None:
-            if bridge.kind == "emenda" and bridge.bridge_date is not None:
-                bridge_day_name = WEEKDAYS_PT[bridge.bridge_date.weekday()]
-                tag = f" [emenda na {bridge_day_name}, {_format_br_date(bridge.bridge_date, include_year=False)}]"
+    for holiday in filtered_holidays:
+        bridge_info = classify_holiday_bridge(holiday, holiday_dates)
+        bridge_label = ""
+        if bridge_info is not None:
+            if bridge_info.kind == "emenda" and bridge_info.bridge_date is not None:
+                bridge_day_name = WEEKDAYS_PT[bridge_info.bridge_date.weekday()]
+                bridge_label = (
+                    f" [emenda na {bridge_day_name}, "
+                    f"{format_br_date(bridge_info.bridge_date, include_year=False)}]"
+                )
             else:
-                tag = " [feriado prolongado]"
+                bridge_label = " [feriado prolongado]"
         lines.append(
-            f"- {_format_br_date(holiday.date, include_year=False)} ({holiday.weekday_pt}): "
-            f"{holiday.name}{tag}"
+            f"- {format_br_date(holiday.date, include_year=False)} ({holiday.weekday_pt}): "
+            f"{holiday.name}{bridge_label}"
         )
     return "\n".join(lines)
 
@@ -687,134 +600,129 @@ def format_bridges_list(
     year: int,
     from_date: datetime.date | None = None,
 ) -> str:
-    """Format all bridge/emenda and prolonged-weekend holidays."""
     scope = f"restantes em {year}" if from_date is not None else f"em {year}"
     if not bridges:
         return f"Não há feriados com emenda ou prolongados {scope}."
 
-    emendas = [b for b in bridges if b.kind == "emenda"]
-    prolongados = [b for b in bridges if b.kind != "emenda"]
+    emendas = [bridge for bridge in bridges if bridge.kind == "emenda"]
+    prolongados = [bridge for bridge in bridges if bridge.kind != "emenda"]
 
     lines = [f"Emendas e feriados prolongados {scope}:"]
-    if emendas:
-        lines.append("Possíveis emendas (terça/quinta):")
-        for item in emendas:
-            lines.append(
-                f"- {_format_br_date(item.holiday.date, include_year=False)} "
-                f"({item.holiday.weekday_pt}) - {item.holiday.name}: {item.short_note()}"
-            )
-    if prolongados:
-        lines.append("Feriados prolongados:")
-        for item in prolongados:
-            lines.append(
-                f"- {_format_br_date(item.holiday.date, include_year=False)} "
-                f"({item.holiday.weekday_pt}) - {item.holiday.name}: {item.short_note()}"
-            )
+    for section_title, section_bridges in (
+        ("Possíveis emendas (terça/quinta):", emendas),
+        ("Feriados prolongados:", prolongados),
+    ):
+        if section_bridges:
+            lines.append(section_title)
+            for bridge in section_bridges:
+                lines.append(
+                    f"- {format_br_date(bridge.holiday.date, include_year=False)} "
+                    f"({bridge.holiday.weekday_pt}) - {bridge.holiday.name}: {bridge.short_note()}"
+                )
     return "\n".join(lines)
 
 
 def format_date_status(status: DateStatus) -> str:
-    """Format whether a date is a holiday, weekend, business day, or potential bridge day."""
-    date_str = _format_br_date(status.date)
+    formatted_date = format_br_date(status.date)
     weekday = WEEKDAYS_PT[status.date.weekday()]
 
     if status.holiday is not None:
-        text = f"{date_str} ({weekday}) é feriado nacional: {status.holiday.name} (não é dia útil)."
+        summary_text = (
+            f"{formatted_date} ({weekday}) é feriado nacional: "
+            f"{status.holiday.name} (não é dia útil)."
+        )
         if status.holiday_bridge is not None:
-            if status.holiday_bridge.kind == "emenda":
-                text += f" Aviso de emenda: {status.holiday_bridge.short_note()}."
-            else:
-                text += f" Forma um {status.holiday_bridge.short_note()}."
-        return text
+            summary_text += _format_bridge_summary(
+                status.holiday_bridge,
+                prolonged_prefix="Forma um",
+                punctuation=".",
+            )
+        return summary_text
 
     if status.is_weekend:
-        return f"{date_str} ({weekday}) é fim de semana (não é dia útil)."
+        return f"{formatted_date} ({weekday}) é fim de semana (não é dia útil)."
 
-    text = f"{date_str} ({weekday}) é dia útil (não é feriado nacional)."
+    summary_text = f"{formatted_date} ({weekday}) é dia útil (não é feriado nacional)."
     if status.bridge_for is not None:
-        text += (
+        summary_text += (
             f" Atenção: há possibilidade de emenda com o feriado de "
-            f"{status.bridge_for.name} em {_format_br_date(status.bridge_for.date, include_year=False)} "
+            f"{status.bridge_for.name} em "
+            f"{format_br_date(status.bridge_for.date, include_year=False)} "
             f"({status.bridge_for.weekday_pt})."
         )
-    return text
+    return summary_text
 
 
 def format_business_days_result(result: BusinessDaysResult) -> str:
-    """Format a business-days countdown/deadline summary with holiday and emenda warnings."""
-    end_str = _format_br_date(result.end_date)
+    formatted_end_date = format_br_date(result.end_date)
     end_weekday = WEEKDAYS_PT[result.end_date.weekday()]
 
     if result.start_date == result.end_date:
         if result.end_holiday is not None:
             return (
-                f"A data {end_str} ({end_weekday}) é hoje e é feriado nacional "
+                f"A data {formatted_end_date} ({end_weekday}) é hoje e é feriado nacional "
                 f"({result.end_holiday.name}). Faltam 0 dias úteis."
             )
         if result.end_is_weekend:
-            return f"A data {end_str} ({end_weekday}) é hoje (fim de semana). Faltam 0 dias úteis."
-        return f"A data {end_str} ({end_weekday}) é hoje (dia útil). Faltam 0 dias úteis."
+            return (
+                f"A data {formatted_end_date} ({end_weekday}) é hoje (fim de semana). "
+                "Faltam 0 dias úteis."
+            )
+        return (
+            f"A data {formatted_end_date} ({end_weekday}) é hoje (dia útil). "
+            "Faltam 0 dias úteis."
+        )
 
-    biz_label = "dia útil" if result.business_days == 1 else "dias úteis"
-    cal_label = "dia corrido" if result.calendar_days == 1 else "dias corridos"
+    business_days_label = "dia útil" if result.business_days == 1 else "dias úteis"
+    calendar_days_label = "dia corrido" if result.calendar_days == 1 else "dias corridos"
 
     if result.is_past:
         return (
-            f"A data {end_str} ({end_weekday}) já passou há "
-            f"{result.business_days} {biz_label} ({result.calendar_days} {cal_label})."
+            f"A data {formatted_end_date} ({end_weekday}) já passou há "
+            f"{result.business_days} {business_days_label} "
+            f"({result.calendar_days} {calendar_days_label})."
         )
 
     lines = [
-        f"Faltam {result.business_days} {biz_label} até {end_str} ({end_weekday}) "
-        f"— {result.calendar_days} {cal_label}."
+        f"Faltam {result.business_days} {business_days_label} até "
+        f"{formatted_end_date} ({end_weekday}) — "
+        f"{result.calendar_days} {calendar_days_label}."
     ]
 
     if result.end_holiday is not None:
         lines.append(
-            f"Atenção: {end_str} é feriado nacional ({result.end_holiday.name})."
+            f"Atenção: {formatted_end_date} é feriado nacional ({result.end_holiday.name})."
         )
     elif result.end_is_weekend:
-        lines.append(f"Atenção: {end_str} cai em um {end_weekday} (fim de semana).")
+        lines.append(f"Atenção: {formatted_end_date} cai em um {end_weekday} (fim de semana).")
 
-    if result.weekday_holidays:
-        names = ", ".join(
-            f"{h.name} ({_format_br_date(h.date, include_year=False)})"
-            for h in result.weekday_holidays
+    lines.extend(
+        _format_period_holiday_and_bridge_lines(
+            result.weekday_holidays,
+            result.bridges,
+            holidays_label="Feriados em dias úteis no período",
         )
-        lines.append(f"Feriados em dias úteis no período: {names}.")
-
-    if result.bridges:
-        bridge_notes = "; ".join(
-            f"{b.holiday.name} ({_format_br_date(b.holiday.date, include_year=False)}): {b.short_note()}"
-            for b in result.bridges
-        )
-        lines.append(f"Aviso de emenda no período: {bridge_notes}.")
-
+    )
     return "\n".join(lines)
 
 
 def format_delivery_deadline_result(result: DeliveryDeadlineResult) -> str:
-    """Format the result of adding N business days to a start date."""
-    target_str = _format_br_date(result.target_date)
+    formatted_target_date = format_br_date(result.target_date)
     target_weekday = WEEKDAYS_PT[result.target_date.weekday()]
-    biz_label = "dia útil" if result.business_days == 1 else "dias úteis"
-    cal_label = "dia corrido" if result.calendar_days == 1 else "dias corridos"
+    business_days_label = "dia útil" if result.business_days == 1 else "dias úteis"
+    calendar_days_label = "dia corrido" if result.calendar_days == 1 else "dias corridos"
 
     lines = [
-        f"Com prazo de {result.business_days} {biz_label} a partir de "
-        f"{_format_br_date(result.start_date)}, a data prevista é "
-        f"{target_str} ({target_weekday}) — {result.calendar_days} {cal_label}."
+        f"Com prazo de {result.business_days} {business_days_label} a partir de "
+        f"{format_br_date(result.start_date)}, a data prevista é "
+        f"{formatted_target_date} ({target_weekday}) — "
+        f"{result.calendar_days} {calendar_days_label}."
     ]
-    if result.weekday_holidays:
-        names = ", ".join(
-            f"{h.name} ({_format_br_date(h.date, include_year=False)})"
-            for h in result.weekday_holidays
+    lines.extend(
+        _format_period_holiday_and_bridge_lines(
+            result.weekday_holidays,
+            result.bridges,
+            holidays_label="Feriados descontados no período",
         )
-        lines.append(f"Feriados descontados no período: {names}.")
-    if result.bridges:
-        bridge_notes = "; ".join(
-            f"{b.holiday.name} ({_format_br_date(b.holiday.date, include_year=False)}): {b.short_note()}"
-            for b in result.bridges
-        )
-        lines.append(f"Aviso de emenda no período: {bridge_notes}.")
+    )
     return "\n".join(lines)

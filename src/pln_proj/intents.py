@@ -12,7 +12,6 @@ from pln_proj.modules.comandos_respostas import (
     comandos_concluir_anotacao,
     comandos_data,
     comandos_dias_uteis,
-    comandos_emocao,
     comandos_encerrar,
     comandos_excluir_anotacao,
     comandos_feriados,
@@ -26,8 +25,6 @@ from pln_proj.modules.comandos_respostas import (
 
 
 class IntentId(StrEnum):
-    """Identifiers for intents recognized by the assistant."""
-
     FUNCOES = "funcoes"
     COMO_FUNCIONA = "como_funciona"
     ANOTAR = "anotar"
@@ -41,7 +38,6 @@ class IntentId(StrEnum):
     CLIMA = "clima"
     FERIADOS = "feriados"
     DIAS_UTEIS = "dias_uteis"
-    EMOCAO = "emocao"
     IDENTIDADE = "identidade"
     SAUDACAO = "saudacao"
     AGRADECIMENTO = "agradecimento"
@@ -51,102 +47,77 @@ class IntentId(StrEnum):
 
 @dataclass(frozen=True)
 class IntentSpec:
-    """Definition of an intent and its embedding anchor phrases."""
-
-    id: IntentId
-    description: str
+    intent_id: IntentId
     anchors: tuple[str, ...]
 
 
 INTENT_SPECS: tuple[IntentSpec, ...] = (
     IntentSpec(
-        id=IntentId.FUNCOES,
-        description="List assistant capabilities and commands",
+        intent_id=IntentId.FUNCOES,
         anchors=tuple(comandos_funcoes),
     ),
     IntentSpec(
-        id=IntentId.COMO_FUNCIONA,
-        description="Explain in plain language how the assistant works",
+        intent_id=IntentId.COMO_FUNCIONA,
         anchors=tuple(comandos_como_funciona),
     ),
     IntentSpec(
-        id=IntentId.ANOTAR,
-        description="Create a new note or reminder",
+        intent_id=IntentId.ANOTAR,
         anchors=tuple(comandos_anotar),
     ),
     IntentSpec(
-        id=IntentId.LER_ANOTACOES,
-        description="List and read saved notes",
+        intent_id=IntentId.LER_ANOTACOES,
         anchors=tuple(comandos_ler_anotacoes),
     ),
     IntentSpec(
-        id=IntentId.ATUALIZAR_ANOTACAO,
-        description="Edit the text of an existing note",
+        intent_id=IntentId.ATUALIZAR_ANOTACAO,
         anchors=tuple(comandos_atualizar_anotacao),
     ),
     IntentSpec(
-        id=IntentId.CONCLUIR_ANOTACAO,
-        description="Mark a note as completed",
+        intent_id=IntentId.CONCLUIR_ANOTACAO,
         anchors=tuple(comandos_concluir_anotacao),
     ),
     IntentSpec(
-        id=IntentId.EXCLUIR_ANOTACAO,
-        description="Delete one or all notes",
+        intent_id=IntentId.EXCLUIR_ANOTACAO,
         anchors=tuple(comandos_excluir_anotacao),
     ),
     IntentSpec(
-        id=IntentId.PESQUISAR,
-        description="Search for a term in the browser",
+        intent_id=IntentId.PESQUISAR,
         anchors=tuple(comandos_pesquisar),
     ),
     IntentSpec(
-        id=IntentId.HORAS,
-        description="Report the current time",
+        intent_id=IntentId.HORAS,
         anchors=tuple(comandos_horas),
     ),
     IntentSpec(
-        id=IntentId.DATA,
-        description="Report the current date",
+        intent_id=IntentId.DATA,
         anchors=tuple(comandos_data),
     ),
     IntentSpec(
-        id=IntentId.CLIMA,
-        description="Check current weather and forecast using Open-Meteo",
+        intent_id=IntentId.CLIMA,
         anchors=tuple(comandos_clima),
     ),
     IntentSpec(
-        id=IntentId.FERIADOS,
-        description="List national holidays, next holiday, and holiday bridges (emendas) via BrasilAPI",
+        intent_id=IntentId.FERIADOS,
         anchors=tuple(comandos_feriados),
     ),
     IntentSpec(
-        id=IntentId.DIAS_UTEIS,
-        description="Calculate business days until a date or delivery deadlines skipping national holidays",
+        intent_id=IntentId.DIAS_UTEIS,
         anchors=tuple(comandos_dias_uteis),
     ),
     IntentSpec(
-        id=IntentId.EMOCAO,
-        description="Emotion analysis mode (disabled)",
-        anchors=tuple(comandos_emocao),
-    ),
-    IntentSpec(
-        id=IntentId.IDENTIDADE,
-        description="Report assistant name and identity",
+        intent_id=IntentId.IDENTIDADE,
         anchors=tuple(comandos_identidade),
     ),
     IntentSpec(
-        id=IntentId.SAUDACAO,
-        description="Greet the user",
+        intent_id=IntentId.SAUDACAO,
         anchors=tuple(comandos_saudacao),
     ),
     IntentSpec(
-        id=IntentId.AGRADECIMENTO,
-        description="Respond to thanks",
+        intent_id=IntentId.AGRADECIMENTO,
         anchors=tuple(comandos_agradecimento),
     ),
     IntentSpec(
-        id=IntentId.ENCERRAR,
-        description="End the conversation",
+        intent_id=IntentId.ENCERRAR,
         anchors=tuple(comandos_encerrar),
     ),
 )

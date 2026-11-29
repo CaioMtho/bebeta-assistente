@@ -1,10 +1,10 @@
-# Anchor phrases used by the semantic intent classifier
 comandos_funcoes = [
     'o que você pode fazer', 'o que você faz', 'funcionalidades',
     'o que você sabe fazer', 'o que mais você sabe fazer', 'quais são suas funções',
     'quais são seus comandos', 'o que sabe fazer', 'o que faz',
     'me diga suas funções', 'quais funcionalidades você tem', 'lista de comandos',
     'comandos disponíveis', 'o que você consegue fazer',
+    'preciso de ajuda', 'ajuda', 'pode me ajudar',
 ]
 
 comandos_como_funciona = [
@@ -66,7 +66,7 @@ comandos_excluir_anotacao = [
 ]
 
 comandos_pesquisar = [
-    'pesquisar', 'preciso de ajuda', 'ajuda', 'pode me ajudar',
+    'pesquisar',
     'estou com uma dúvida', 'tenho uma dúvida', 'buscar no google', 'pesquisa',
     'pesquisar no google', 'fazer uma pesquisa', 'quero pesquisar', 'buscar',
     'procurar no google', 'procurar', 'google', 'me ajude a pesquisar',
@@ -120,12 +120,6 @@ comandos_dias_uteis = [
     'contar dias úteis até uma data', 'calcular prazo de entrega',
 ]
 
-comandos_emocao = [
-    'modo de emoção', 'ativar emoção', 'ativar modo de emoção',
-    'analisar emoção', 'análise de emoção', 'reconhecimento de emoção',
-    'prever emoção', 'detectar emoção', 'como estou me sentindo',
-]
-
 comandos_identidade = [
     'qual é o seu nome', 'qual seu nome', 'como você se chama',
     'quem é você', 'quem está falando', 'quem fala',
@@ -134,7 +128,7 @@ comandos_identidade = [
 ]
 
 comandos_saudacao = [
-    'oi', 'olá', 'ola', 'opa', 'e aí', 'eaí', 'salve',
+    'oi', 'olá', 'opa', 'e aí', 'salve',
     'bom dia', 'boa tarde', 'boa noite',
     'tudo bem', 'tudo bom', 'como vai', 'como você está', 'beleza',
 ]
@@ -150,28 +144,6 @@ comandos_encerrar = [
     'fechar assistente', 'chega por hoje', 'fim',
 ]
 
-comandos = [
-    comandos_funcoes,
-    comandos_como_funciona,
-    comandos_anotar,
-    comandos_ler_anotacoes,
-    comandos_atualizar_anotacao,
-    comandos_concluir_anotacao,
-    comandos_excluir_anotacao,
-    comandos_pesquisar,
-    comandos_horas,
-    comandos_data,
-    comandos_clima,
-    comandos_feriados,
-    comandos_dias_uteis,
-    comandos_emocao,
-    comandos_identidade,
-    comandos_saudacao,
-    comandos_agradecimento,
-    comandos_encerrar,
-]
-
-# Assistant response templates
 texto_funcionalidades = (
     'Posso criar, listar, editar, concluir e excluir lembretes e anotações, '
     'fazer pesquisas no Google, consultar o clima e a previsão do tempo, '
@@ -221,16 +193,14 @@ respostas_ambiguo = [
     f'Não tenho certeza do que você precisa. Pode ser mais específico? {texto_funcionalidades}',
     f'Seu pedido ficou um pouco ambíguo. Pode reformular de forma mais específica? {texto_funcionalidades}',
 ]
-
-respostas = [
+frases_pre_aquecimento: tuple[str, ...] = (
+    *respostas_boas_vindas,
+    *respostas_identidade,
+    *respostas_saudacao,
+    *respostas_agradecimento,
+    *respostas_despedida,
+    *respostas_nao_entendi,
     texto_funcionalidades,
     texto_como_funciona,
-    respostas_identidade,
-    respostas_saudacao,
-    respostas_conclusao,
-    respostas_boas_vindas,
-    respostas_agradecimento,
-    respostas_despedida,
-    respostas_nao_entendi,
-    respostas_ambiguo,
-]
+    *respostas_conclusao,
+)

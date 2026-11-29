@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 import re
 from typing import Protocol
-import unicodedata
 
 import numpy as np
 
@@ -16,22 +15,18 @@ from pln_proj.parsing import (
     extract_business_days_params,
     extract_holiday_params,
     extract_weather_params,
-    parse_portuguese_date,
 )
+from pln_proj.utils import normalize_text
 
 
 class EmbeddingBackend(Protocol):
-    """Protocol for backends that generate L2-normalized text embeddings."""
-
     model_name: str
 
     def encode(self, texts: list[str]) -> np.ndarray:
-        """Return an (N, D) float32 matrix of L2-normalized vectors."""
+        ...
 
 
 class SentenceTransformerBackend:
-    """Local embedding backend powered by sentence-transformers."""
-
     def __init__(self, model_name: str) -> None:
         self.model_name = model_name
         self._model = None
@@ -50,7 +45,6 @@ class SentenceTransformerBackend:
             pass
 
         try:
-            # Prefer cached local files to avoid unnecessary HF Hub checks/warnings.
             self._model = SentenceTransformer(self.model_name, local_files_only=True)
         except Exception:
             self._model = SentenceTransformer(self.model_name)
@@ -59,31 +53,31 @@ class SentenceTransformerBackend:
         if not texts:
             return np.empty((0, 0), dtype=np.float32)
         self.warm_up()
-        assert self._model is not None
-        vectors = self._model.encode(
+        model = self._model
+        if model is None:
+            raise RuntimeError("Embedding model failed to initialize.")
+        vectors = model.encode(
             texts,
             convert_to_numpy=True,
             normalize_embeddings=True,
             show_progress_bar=False,
         )
-        arr = np.asarray(vectors, dtype=np.float32)
-        if arr.ndim == 1:
-            arr = arr.reshape(1, -1)
-        return _l2_normalize(arr)
+        embedding_array = np.asarray(vectors, dtype=np.float32)
+        if embedding_array.ndim == 1:
+            embedding_array = embedding_array.reshape(1, -1)
+        return embedding_array
 
 
 def _l2_normalize(vectors: np.ndarray) -> np.ndarray:
     if vectors.size == 0:
         return vectors.astype(np.float32)
-    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-    norms = np.where(norms == 0.0, 1.0, norms)
-    return (vectors / norms).astype(np.float32)
+    vector_norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+    vector_norms = np.where(vector_norms == 0.0, 1.0, vector_norms)
+    return (vectors / vector_norms).astype(np.float32)
 
 
 @dataclass(frozen=True)
 class IntentCandidate:
-    """Score for a single candidate intent."""
-
     intent: IntentId
     score: float
     best_anchor: str
@@ -91,8 +85,6 @@ class IntentCandidate:
 
 @dataclass(frozen=True)
 class IntentMatch:
-    """Result of semantic intent classification for a user message."""
-
     intent: IntentId
     confidence: float
     best_anchor: str
@@ -102,8 +94,6 @@ class IntentMatch:
 
 @dataclass(frozen=True)
 class ExtractedSlots:
-    """Parameters extracted from a natural-language command."""
-
     content: str | None = None
     query: str | None = None
     note_id: int | None = None
@@ -120,40 +110,36 @@ class ExtractedSlots:
     holiday_name_hint: str | None = None
 
 
-def _strip_accents(text: str) -> str:
-    return "".join(
-        char
-        for char in unicodedata.normalize("NFKD", text.lower())
-        if not unicodedata.combining(char)
-    )
-
-
 class SemanticIntentClassifier:
-    """Classify user intent by cosine similarity against anchor phrases."""
-
     def __init__(
         self,
         backend: EmbeddingBackend,
         *,
-        specs: tuple[IntentSpec, ...] = INTENT_SPECS,
+        intent_specs: tuple[IntentSpec, ...] = INTENT_SPECS,
         threshold: float = 0.58,
         ambiguity_margin: float = 0.03,
         cache_dir: Path | None = None,
     ) -> None:
         self.backend = backend
-        self.specs = specs
+        self.intent_specs = intent_specs
         self.threshold = threshold
         self.ambiguity_margin = ambiguity_margin
         self.cache_dir = cache_dir
 
         self._anchor_intents: list[IntentId] = []
         self._anchor_texts: list[str] = []
-        for spec in specs:
-            for anchor in spec.anchors:
-                self._anchor_intents.append(spec.id)
+        for intent_spec in intent_specs:
+            for anchor in intent_spec.anchors:
+                self._anchor_intents.append(intent_spec.intent_id)
                 self._anchor_texts.append(anchor)
 
         self._anchor_matrix: np.ndarray | None = None
+
+    def _encode_normalized(self, texts: list[str]) -> np.ndarray:
+        embedding_array = self.backend.encode(texts)
+        if isinstance(self.backend, SentenceTransformerBackend):
+            return embedding_array
+        return _l2_normalize(embedding_array)
 
     def _cache_paths(self) -> tuple[Path, Path] | None:
         if self.cache_dir is None:
@@ -162,8 +148,10 @@ class SemanticIntentClassifier:
             {
                 "model": self.backend.model_name,
                 "anchors": [
-                    (intent.value, text)
-                    for intent, text in zip(self._anchor_intents, self._anchor_texts)
+                    (intent.value, anchor_text)
+                    for intent, anchor_text in zip(
+                        self._anchor_intents, self._anchor_texts
+                    )
                 ],
             },
             ensure_ascii=False,
@@ -176,48 +164,51 @@ class SemanticIntentClassifier:
         )
 
     def ensure_ready(self) -> None:
-        """Load cached anchor embeddings (or compute them) and warm up the backend."""
+        cache_dir = self.cache_dir
+        cache_paths = self._cache_paths()
+
+        if self._anchor_matrix is None and cache_paths is not None:
+            embeddings_cache_path, metadata_cache_path = cache_paths
+            if embeddings_cache_path.exists() and metadata_cache_path.exists():
+                try:
+                    loaded_embeddings = np.load(embeddings_cache_path)
+                    if loaded_embeddings.shape[0] == len(self._anchor_texts):
+                        self._anchor_matrix = _l2_normalize(loaded_embeddings)
+                except Exception:
+                    pass
+
         if self._anchor_matrix is None:
-            cache = self._cache_paths()
-            if cache is not None:
-                npy_path, meta_path = cache
-                if npy_path.exists() and meta_path.exists():
-                    try:
-                        loaded = np.load(npy_path)
-                        if loaded.shape[0] == len(self._anchor_texts):
-                            self._anchor_matrix = _l2_normalize(loaded)
-                    except Exception:
-                        pass
+            anchor_matrix = self._encode_normalized(self._anchor_texts)
+            self._anchor_matrix = anchor_matrix
 
-            if self._anchor_matrix is None:
-                matrix = _l2_normalize(self.backend.encode(self._anchor_texts))
-                self._anchor_matrix = matrix
-
-                if cache is not None and matrix.size > 0:
-                    npy_path, meta_path = cache
-                    try:
-                        self.cache_dir.mkdir(parents=True, exist_ok=True)  # type: ignore[union-attr]
-                        np.save(npy_path, matrix)
-                        meta_path.write_text(
-                            json.dumps(
-                                {
-                                    "model": self.backend.model_name,
-                                    "count": len(self._anchor_texts),
-                                }
-                            ),
-                            encoding="utf-8",
-                        )
-                    except Exception:
-                        pass
+            if (
+                cache_dir is not None
+                and cache_paths is not None
+                and anchor_matrix.size > 0
+            ):
+                embeddings_cache_path, metadata_cache_path = cache_paths
+                try:
+                    cache_dir.mkdir(parents=True, exist_ok=True)
+                    np.save(embeddings_cache_path, anchor_matrix)
+                    metadata_cache_path.write_text(
+                        json.dumps(
+                            {
+                                "model": self.backend.model_name,
+                                "count": len(self._anchor_texts),
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                except Exception:
+                    pass
 
         warm_up = getattr(self.backend, "warm_up", None)
         if callable(warm_up):
             warm_up()
 
     def classify(self, text: str) -> IntentMatch:
-        """Classify text by cosine similarity against anchor phrases."""
-        cleaned = text.strip()
-        if not cleaned:
+        cleaned_text = text.strip()
+        if not cleaned_text:
             return IntentMatch(
                 intent=IntentId.DESCONHECIDO,
                 confidence=0.0,
@@ -225,11 +216,16 @@ class SemanticIntentClassifier:
             )
 
         self.ensure_ready()
-        assert self._anchor_matrix is not None
+        anchor_matrix = self._anchor_matrix
+        if anchor_matrix is None:
+            return IntentMatch(
+                intent=IntentId.DESCONHECIDO,
+                confidence=0.0,
+                best_anchor="",
+            )
 
-        words = cleaned.split()
-        variants: list[tuple[str, float]] = [(cleaned, 1.0)]
-        # Initial word windows prevent semantic dilution when commands carry payloads.
+        words = cleaned_text.split()
+        variants: list[tuple[str, float]] = [(cleaned_text, 1.0)]
         if len(words) > 4:
             variants.append((" ".join(words[:4]), 0.95))
         if len(words) > 3:
@@ -237,26 +233,31 @@ class SemanticIntentClassifier:
         if len(words) >= 3:
             variants.append((" ".join(words[:2]), 0.76))
 
-        variant_vectors = _l2_normalize(
-            self.backend.encode([variant_text for variant_text, _ in variants])
+        variant_vectors = self._encode_normalized(
+            [window_text for window_text, window_weight in variants]
         )
-        weights = np.array([weight for _, weight in variants], dtype=np.float32)[:, None]
-        similarity_matrix = (variant_vectors @ self._anchor_matrix.T) * weights
+        weights = np.array(
+            [window_weight for window_text, window_weight in variants],
+            dtype=np.float32,
+        )[:, None]
+        similarity_matrix = (variant_vectors @ anchor_matrix.T) * weights
         similarities = np.max(similarity_matrix, axis=0)
 
         best_by_intent: dict[IntentId, tuple[float, str]] = {}
-        for index, raw_score in enumerate(similarities):
-            score = float(raw_score)
+        for index, window_score in enumerate(similarities):
+            weighted_score = float(window_score)
             intent = self._anchor_intents[index]
             anchor = self._anchor_texts[index]
             previous = best_by_intent.get(intent)
-            if previous is None or score > previous[0]:
-                best_by_intent[intent] = (score, anchor)
+            if previous is None or weighted_score > previous[0]:
+                best_by_intent[intent] = (weighted_score, anchor)
 
         ranked = sorted(
             (
-                IntentCandidate(intent=intent, score=score, best_anchor=anchor)
-                for intent, (score, anchor) in best_by_intent.items()
+                IntentCandidate(
+                    intent=intent, score=weighted_score, best_anchor=anchor
+                )
+                for intent, (weighted_score, anchor) in best_by_intent.items()
             ),
             key=lambda candidate: candidate.score,
             reverse=True,
@@ -274,7 +275,6 @@ class SemanticIntentClassifier:
                 candidates=tuple(ranked[:3]),
             )
 
-        # Reject ambiguous matches only when confidence is near the threshold.
         if (
             len(ranked) > 1
             and top_candidate.score < self.threshold + 0.10
@@ -296,13 +296,16 @@ class SemanticIntentClassifier:
         )
 
     def rank_texts(self, query: str, candidates: list[str]) -> list[tuple[int, float]]:
-        """Rank candidate texts by semantic similarity to the query."""
-        if not query.strip() or not candidates:
+        cleaned_query = query.strip()
+        if not cleaned_query or not candidates:
             return []
-        query_vector = _l2_normalize(self.backend.encode([query.strip()]))[0]
-        candidate_matrix = _l2_normalize(self.backend.encode(candidates))
+        query_vector = self._encode_normalized([cleaned_query])[0]
+        candidate_matrix = self._encode_normalized(candidates)
         similarities = candidate_matrix @ query_vector
-        ranked = [(index, float(score)) for index, score in enumerate(similarities)]
+        ranked = [
+            (index, float(similarity_score))
+            for index, similarity_score in enumerate(similarities)
+        ]
         ranked.sort(key=lambda item: item[1], reverse=True)
         return ranked
 
@@ -356,8 +359,54 @@ _TRAILING_STATUS_RE = re.compile(
 
 
 def has_anotar_cue(text: str) -> bool:
-    """Return True if text begins with an explicit note-creation verb or prefix."""
     return bool(re.match(_ANOTAR_PREFIXES, text.strip(), flags=re.IGNORECASE))
+
+
+def _extract_note_reference_slots(
+    intent: IntentId, cleaned_text: str
+) -> ExtractedSlots:
+    if intent == IntentId.EXCLUIR_ANOTACAO and _CLEAR_ALL_RE.search(
+        normalize_text(cleaned_text)
+    ):
+        return ExtractedSlots(clear_all=True)
+
+    id_match = _ID_PATTERN.search(cleaned_text)
+    if id_match:
+        return ExtractedSlots(note_id=int(id_match.group(1)))
+
+    cleaned_query = _CRUD_STOP_PREFIX.sub("", cleaned_text, count=1)
+    cleaned_query = _TRAILING_STATUS_RE.sub("", cleaned_query).strip(" .:-?!")
+    if cleaned_query and normalize_text(cleaned_query) not in {
+        "lembrete",
+        "anotacao",
+        "nota",
+        "tarefa",
+    }:
+        return ExtractedSlots(query=cleaned_query)
+    return ExtractedSlots()
+
+
+def _extract_update_note_slots(cleaned_text: str) -> ExtractedSlots:
+    after_prefix = _CRUD_STOP_PREFIX.sub("", cleaned_text, count=1).strip()
+    split_segments = _UPDATE_SPLIT_RE.split(after_prefix, maxsplit=1)
+    if len(split_segments) == 2:
+        target_segment = split_segments[0].strip(" .:-")
+        new_segment = split_segments[1].strip(" .:-")
+        target_id_match = _ID_PATTERN.search(target_segment)
+        resolved_id = int(target_id_match.group(1)) if target_id_match else None
+        query = target_segment or None if resolved_id is None else None
+        return ExtractedSlots(
+            note_id=resolved_id,
+            query=query,
+            new_content=new_segment or None,
+        )
+
+    id_match = _ID_PATTERN.search(after_prefix) or _ID_PATTERN.search(cleaned_text)
+    if id_match is not None:
+        return ExtractedSlots(note_id=int(id_match.group(1)))
+    if after_prefix:
+        return ExtractedSlots(query=after_prefix.strip(" .:-"))
+    return ExtractedSlots()
 
 
 def extract_slots(
@@ -366,89 +415,75 @@ def extract_slots(
     *,
     reference_date: datetime.date | None = None,
 ) -> ExtractedSlots:
-    """Extract command arguments (content, query, note ID, weather, dates) from Portuguese text."""
-    raw = text.strip()
-    if not raw:
+    cleaned_text = text.strip()
+    if not cleaned_text:
         return ExtractedSlots()
 
     if intent == IntentId.CLIMA:
-        params = extract_weather_params(raw, reference_date=reference_date)
+        weather_params = extract_weather_params(
+            cleaned_text, reference_date=reference_date
+        )
         return ExtractedSlots(
-            city=params.city,
-            target_date=params.target_date,
-            forecast_days=params.forecast_days,
-            is_forecast=params.is_forecast,
+            city=weather_params.city,
+            target_date=weather_params.target_date,
+            forecast_days=weather_params.forecast_days,
+            is_forecast=weather_params.is_forecast,
         )
 
     if intent == IntentId.FERIADOS:
-        params = extract_holiday_params(raw, reference_date=reference_date)
+        holiday_params = extract_holiday_params(
+            cleaned_text, reference_date=reference_date
+        )
         return ExtractedSlots(
-            holiday_mode=params.mode,
-            target_date=params.target_date,
-            year=params.year,
-            month=params.month,
-            holiday_name_hint=params.holiday_name_hint,
+            holiday_mode=holiday_params.mode,
+            target_date=holiday_params.target_date,
+            year=holiday_params.year,
+            month=holiday_params.month,
+            holiday_name_hint=holiday_params.holiday_name_hint,
         )
 
     if intent == IntentId.DIAS_UTEIS:
-        params = extract_business_days_params(raw, reference_date=reference_date)
+        business_days_params = extract_business_days_params(
+            cleaned_text, reference_date=reference_date
+        )
         return ExtractedSlots(
-            holiday_mode=params.mode,
-            target_date=params.target_date,
-            business_days_count=params.business_days_count,
-            holiday_name_hint=params.holiday_name_hint,
+            holiday_mode=business_days_params.mode,
+            target_date=business_days_params.target_date,
+            business_days_count=business_days_params.business_days_count,
+            holiday_name_hint=business_days_params.holiday_name_hint,
         )
 
     if intent == IntentId.ANOTAR:
-        content = re.sub(_ANOTAR_PREFIXES, "", raw, count=1, flags=re.IGNORECASE).strip(" .:-")
-        if content and _strip_accents(content) not in {"lembrete", "anotacao", "nota", "isso"}:
+        content = re.sub(
+            _ANOTAR_PREFIXES, "", cleaned_text, count=1, flags=re.IGNORECASE
+        ).strip(" .:-")
+        if content and normalize_text(content) not in {
+            "lembrete",
+            "anotacao",
+            "nota",
+            "isso",
+        }:
             return ExtractedSlots(content=content)
         return ExtractedSlots()
 
     if intent == IntentId.PESQUISAR:
-        query = re.sub(_PESQUISAR_PREFIXES, "", raw, count=1, flags=re.IGNORECASE).strip(" ?.!")
+        query = re.sub(
+            _PESQUISAR_PREFIXES, "", cleaned_text, count=1, flags=re.IGNORECASE
+        ).strip(" ?.!")
         query = _PESQUISAR_SUFFIX_RE.sub("", query).strip(" ?.!")
-        if query and _strip_accents(query) not in {"google", "pesquisa", "duvida", "ajuda"}:
+        if query and normalize_text(query) not in {
+            "google",
+            "pesquisa",
+            "duvida",
+            "ajuda",
+        }:
             return ExtractedSlots(query=query)
         return ExtractedSlots()
 
     if intent in {IntentId.EXCLUIR_ANOTACAO, IntentId.CONCLUIR_ANOTACAO}:
-        if intent == IntentId.EXCLUIR_ANOTACAO and _CLEAR_ALL_RE.search(_strip_accents(raw)):
-            return ExtractedSlots(clear_all=True)
-
-        id_match = _ID_PATTERN.search(raw)
-        if id_match:
-            return ExtractedSlots(note_id=int(id_match.group(1)))
-
-        cleaned = _CRUD_STOP_PREFIX.sub("", raw, count=1)
-        cleaned = _TRAILING_STATUS_RE.sub("", cleaned).strip(" .:-?!")
-        if cleaned and _strip_accents(cleaned) not in {"lembrete", "anotacao", "nota", "tarefa"}:
-            return ExtractedSlots(query=cleaned)
-        return ExtractedSlots()
+        return _extract_note_reference_slots(intent, cleaned_text)
 
     if intent == IntentId.ATUALIZAR_ANOTACAO:
-        after_prefix = _CRUD_STOP_PREFIX.sub("", raw, count=1).strip()
-        parts = _UPDATE_SPLIT_RE.split(after_prefix, maxsplit=1)
-        if len(parts) == 2:
-            target_part, new_part = parts[0].strip(" .:-"), parts[1].strip(" .:-")
-            target_id_match = _ID_PATTERN.search(target_part)
-            resolved_id = int(target_id_match.group(1)) if target_id_match else None
-            query = None
-            if resolved_id is None:
-                target_query = _CRUD_STOP_PREFIX.sub("", target_part, count=1).strip(" .:-")
-                if target_query:
-                    query = target_query
-            return ExtractedSlots(
-                note_id=resolved_id,
-                query=query,
-                new_content=new_part or None,
-            )
-
-        id_match = _ID_PATTERN.search(after_prefix) or _ID_PATTERN.search(raw)
-        if id_match is not None:
-            return ExtractedSlots(note_id=int(id_match.group(1)))
-        if after_prefix:
-            return ExtractedSlots(query=after_prefix.strip(" .:-"))
-        return ExtractedSlots()
+        return _extract_update_note_slots(cleaned_text)
 
     return ExtractedSlots()
