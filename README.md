@@ -23,8 +23,8 @@ A Bebeta é uma assistente que roda no terminal. Ela entende comandos em linguag
    - A busca de notas aceita ID numérico, trecho do texto (sem diferenciar maiúsculas ou acentos) ou ranqueamento semântico.
 
 4. **Síntese de voz (`src/pln_proj/tts.py`)**
-   - Gera áudio com `gTTS` (com cache local por hash SHA-256) e reproduz via `pygame.mixer` (ou `ffplay`, se necessário).
-   - Se estiver sem internet ou sem dispositivo de áudio, tenta fallback offline (`espeak-ng`, `espeak` ou `pyttsx3`) sem interromper o programa.
+   - Usa **Edge Neural TTS (`edge-tts`)** como motor principal com a voz feminina natural **`pt-BR-ThalitaMultilingualNeural`** (com cache local por hash SHA-256 e divisão em trechos com síntese em paralelo para iniciar a fala rapidamente mesmo em respostas longas), reproduzida via `pygame.mixer` (ou `ffplay`).
+   - Se estiver sem internet ou o Edge estiver indisponível, faz fallback automático para **Kokoro ONNX** (local offline, se os pesos já estiverem em cache), `gTTS` e `espeak-ng`/`espeak`/`pyttsx3` sem interromper o programa.
 
 5. **Clima e previsão (`src/pln_proj/weather.py`)**
    - Integração sem autenticação com a [Open-Meteo](https://open-meteo.com) (Geocoding API + Forecast API), traduzindo códigos WMO para português com temperatura, sensação térmica, umidade, vento, máxima/mínima e probabilidade de chuva (até 16 dias).
@@ -85,6 +85,12 @@ Atalhos com barra na interface Rich:
 - `PLN_INTENT_THRESHOLD`: limiar mínimo de similaridade de cosseno (padrão: `0.58`)
 - `PLN_AMBIGUITY_MARGIN`: diferença mínima entre as duas melhores intenções perto do limiar (padrão: `0.03`)
 - `PLN_TTS_ENABLED`: `true` ou `false` para ativar/desativar voz por padrão
+- `PLN_TTS_ENGINE`: motor de voz principal (`edge`, `kokoro`, `gtts` ou `offline`; padrão: `edge`)
+- `PLN_TTS_VOICE`: voz do Edge TTS (padrão: `pt-BR-ThalitaMultilingualNeural`; alternativa: `pt-BR-FranciscaNeural`)
+- `PLN_TTS_RATE`: velocidade do Edge TTS (ex.: `+10%`, `-5%`; padrão: `+0%`)
+- `PLN_KOKORO_VOICE`: voz do Kokoro ONNX quando usado como motor ou fallback offline (padrão: `pf_dora`)
+- `PLN_KOKORO_SPEED`: velocidade da fala do Kokoro (padrão: `1.0`)
+- `PLN_KOKORO_DIR`: diretório persistente para `kokoro-v1.0.onnx` e `voices-v1.0.bin` (padrão: `~/.cache/bebeta-assistente/kokoro`)
 - `PLN_OPEN_BROWSER`: `true` ou `false` para abrir pesquisas no navegador
 - `PLN_STT_LANGUAGE`: idioma do reconhecimento de voz no `/mic` (padrão: `pt-BR`)
 - `PLN_STT_SAMPLE_RATE`: taxa de amostragem do microfone em Hz (padrão: `16000`)

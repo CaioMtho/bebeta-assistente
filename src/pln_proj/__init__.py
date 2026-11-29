@@ -41,7 +41,16 @@ def build_services(
         ambiguity_margin=config.ambiguity_margin,
         cache_dir=config.cache_dir,
     )
-    tts = SpeechService(enabled=config.tts_enabled, cache_dir=config.cache_dir / "tts")
+    tts = SpeechService(
+        enabled=config.tts_enabled,
+        cache_dir=config.cache_dir / "tts",
+        engine=config.tts_engine,
+        edge_voice=config.edge_voice,
+        edge_rate=config.edge_rate,
+        kokoro_dir=config.kokoro_dir,
+        kokoro_voice=config.kokoro_voice,
+        kokoro_speed=config.kokoro_speed,
+    )
     stt = SpeechToTextService(
         language=config.stt_language,
         sample_rate=config.stt_sample_rate,

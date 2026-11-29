@@ -50,6 +50,12 @@ class AppConfig:
     stt_sample_rate: int = 16_000
     default_city: str | None = None
     http_timeout: float = 10.0
+    tts_engine: str = "edge"
+    edge_voice: str = "pt-BR-ThalitaMultilingualNeural"
+    edge_rate: str = "+0%"
+    kokoro_dir: Path | None = None
+    kokoro_voice: str = "pf_dora"
+    kokoro_speed: float = 1.0
 
     @classmethod
     def from_env(
@@ -75,6 +81,14 @@ class AppConfig:
         )
         raw_city = (os.getenv("PLN_DEFAULT_CITY") or "").strip()
         raw_timeout = _env_float("PLN_HTTP_TIMEOUT", 10.0)
+        raw_kokoro_dir = (os.getenv("PLN_KOKORO_DIR") or "").strip()
+        raw_kokoro_speed = _env_float("PLN_KOKORO_SPEED", 1.0)
+        raw_edge_voice = (
+            os.getenv("PLN_TTS_VOICE")
+            or os.getenv("PLN_EDGE_VOICE")
+            or "pt-BR-ThalitaMultilingualNeural"
+        ).strip()
+        raw_edge_rate = (os.getenv("PLN_TTS_RATE") or "+0%").strip()
         return cls(
             db_path=resolved_db,
             legacy_notes_path=resolved_legacy,
@@ -91,4 +105,10 @@ class AppConfig:
             stt_sample_rate=_env_int("PLN_STT_SAMPLE_RATE", 16_000),
             default_city=raw_city or None,
             http_timeout=raw_timeout if raw_timeout > 0 else 10.0,
+            tts_engine=(os.getenv("PLN_TTS_ENGINE") or "edge").strip().lower(),
+            edge_voice=raw_edge_voice or "pt-BR-ThalitaMultilingualNeural",
+            edge_rate=raw_edge_rate or "+0%",
+            kokoro_dir=Path(raw_kokoro_dir) if raw_kokoro_dir else None,
+            kokoro_voice=(os.getenv("PLN_KOKORO_VOICE") or "pf_dora").strip() or "pf_dora",
+            kokoro_speed=raw_kokoro_speed if raw_kokoro_speed > 0 else 1.0,
         )

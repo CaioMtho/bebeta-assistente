@@ -216,6 +216,17 @@ class TerminalUI:
                 spinner="dots",
             ):
                 self.assistant.classifier.ensure_ready()
+            if self.tts.enabled and not self.tts.muted and self.tts.engine == "kokoro":
+                needs_download = not (
+                    self.tts.kokoro_model_path.exists() and self.tts.kokoro_voices_path.exists()
+                )
+                label = (
+                    "[cyan]Baixando modelo de voz Kokoro (apenas na primeira vez)...[/]"
+                    if needs_download
+                    else "[cyan]Carregando modelo de voz Kokoro local...[/]"
+                )
+                with self.console.status(label, spinner="dots"):
+                    self.tts.ensure_ready()
 
         welcome = self.assistant.welcome_message()
         self.console.print(f"[bold green]Bebeta:[/] {welcome}")
